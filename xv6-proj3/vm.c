@@ -318,7 +318,7 @@ copyuvm(pde_t *pgdir, uint sz)
   pde_t *d;
   pte_t *pte;
   uint pa, i, flags;
-  char *mem;
+  //char *mem;
 
   if((d = setupkvm()) == 0)
     return 0;
@@ -328,15 +328,18 @@ copyuvm(pde_t *pgdir, uint sz)
     if(!(*pte & PTE_P))
       panic("copyuvm: page not present");
     pa = PTE_ADDR(*pte);
+    *pte &= ~PTE_W; //write bit 1 -> 0
     flags = PTE_FLAGS(*pte);
+    /* disable kalloc & memmove (do not allocate new page for child's address space)
     if((mem = kalloc()) == 0)
       goto bad;
-    memmove(mem, (char*)P2V(pa), PGSIZE);
-    if(mappages(d, (void*)i, PGSIZE, V2P(mem), flags) < 0) {
-      kfree(mem);
+    memmove(mem, (char*)P2V(pa), PGSIZE);*/
+    if(mappages(d, (void*)i, PGSIZE, pa, flags) < 0){
       goto bad;
     }
+    inc_refcount(pa);
   }
+  lcr3(V2P(pgdir));
   return d;
 
 bad:
@@ -389,11 +392,30 @@ void
 page_fault(void)
 {
   uint va = rcr2();
+  struct proc *curproc = myproc();
   if(va < 0) {
     panic("Invalid access");
     return;
   }
-  
+  pte_t *pte = walkpgdir(curproc -> pgdir, (void*)va, 0);  
+
+  uint pa = PTE_ADDR(*pte);
+  uint currc = get_refcount(pa);
+
+  if(currc > 1){
+     char* mem = kalloc();
+     if(mem == 0){	     
+       curproc->killed = 1;
+       return;
+     }
+     memmove(mem, (char*)P2V(pa), PGSIZE);
+     *pte = V2P(mem) | PTE_FLAGS(*pte) | PTE_W;
+     dec_refcount(pa);
+  }
+  else if(currc == 1){
+     *pte |= PTE_W;
+  }
+  lcr3(V2P(curproc->pgdir));
   return;
 }
 

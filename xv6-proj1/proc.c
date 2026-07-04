@@ -129,6 +129,7 @@ userinit(void)
   if((p->pgdir = setupkvm()) == 0)
     panic("userinit: out of memory?");
   inituvm(p->pgdir, _binary_initcode_start, (int)_binary_initcode_size);
+  p->priority = 5;
   p->sz = PGSIZE;
   memset(p->tf, 0, sizeof(*p->tf));
   p->tf->cs = (SEG_UCODE << 3) | DPL_USER;
@@ -198,6 +199,7 @@ fork(void)
   }
   np->sz = curproc->sz;
   np->parent = curproc;
+  np->priority = curproc->priority;
   *np->tf = *curproc->tf;
 
   // Clear %eax so that fork returns 0 in the child.
@@ -542,10 +544,13 @@ setnice(int pid, int nice)
     struct proc *p;
     acquire(&ptable.lock);
 
-    /* ******************** */
-    /* * WRITE YOUR CODE    */
-    /* ******************** */
-
+    for(p = ptable.proc; p < &ptable.proc[NPROC]; p++){
+	    if(p->pid == pid){
+		p->priority = nice;
+		release(&ptable.lock);
+		return 0;	
+	    }
+    }
     release(&ptable.lock);
     return -1;
 }
@@ -553,15 +558,17 @@ setnice(int pid, int nice)
 int
 getnice(int pid)
 {
-    struct proc *p;
-    acquire(&ptable.lock);
-    
-    /* ******************** */
-    /* * WRITE YOUR CODE    */
-    /* ******************** */
-
-    release(&ptable.lock);
-    return -1;
+   struct proc *p;
+   acquire(&ptable.lock);
+   
+   for(p = ptable.proc; p < &ptable.proc[NPROC]; p++){
+	   if(p->pid == pid){
+		release(&ptable.lock);
+		return p->priority;
+	   }
+   }
+   release(&ptable.lock);
+   return -1;
 }
 
 void
@@ -570,11 +577,27 @@ ps(void)
     struct proc *p;
     acquire(&ptable.lock);
     cprintf("name\tpid\tppid\tmem\tprio\tstate\n");
-
-    /* ******************** */
-    /* * WRITE YOUR CODE    */
-    /* ******************** */
-
+   
+    int ppid;
+    char* states;
+    for(p = ptable.proc; p < &ptable.proc[NPROC]; p++){
+	  if(p->state == UNUSED || p->state == EMBRYO || p->state == ZOMBIE) continue;
+	  //'ps' only cares RUNNING, RUNNABLE, SLEEPING states.  
+	  if(p->parent != 0){
+		  ppid = p->parent->pid;	
+	  }
+	  else ppid = -1;
+	  switch(p->state){
+		  case RUNNING: states = "RUNNING";
+		  break;
+		  case RUNNABLE: states = "RUNNABLE";
+		  break;
+		  case SLEEPING: states = "SLEEPING";
+		  break;
+		  default: states = "SOMETHING WRONG";
+	  	}
+	  cprintf("%s\t%d\t%d\t%d\t%d\t%s\n", p->name, p->pid, ppid, p->sz, p->priority, states);
+    }
     release(&ptable.lock);
     return;
 }
